@@ -63,50 +63,6 @@ This platform confirms payments directly via Razorpay's authenticated REST API â
 
 ---
 
-## Environment Configuration (`.env`)
-
-Configure your single root `.env` file (no separate `.env.example` is used). Replace placeholders with your own credentials â€” never commit real secrets to source control:
-
-```env
-# PostgreSQL Database
-POSTGRES_DB=inventory_saas
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=<your-db-password>
-POSTGRES_PORT=5432
-
-# Spring Boot
-SPRING_PROFILES_ACTIVE=prod
-SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/inventory_saas
-SPRING_DATASOURCE_USERNAME=postgres
-SPRING_DATASOURCE_PASSWORD=<your-db-password>
-
-# JWT Security
-APP_JWT_SECRET=<64-char-hex-secret>
-APP_JWT_EXPIRATION_MS=86400000
-APP_JWT_REFRESH_EXPIRATION_MS=604800000
-ALLOW_ADMIN_SELF_BOOTSTRAP=true
-
-# Ports
-BACKEND_PORT=8080
-FRONTEND_PORT=3000
-
-# Razorpay Test Mode (INR) - Keep strictly on backend, NO webhook secret needed
-RAZORPAY_KEY_ID=<your-razorpay-test-key-id>
-RAZORPAY_KEY_SECRET=<your-razorpay-test-key-secret>
-
-# Gmail SMTP Configuration (STARTTLS Port 587 + Google App Password)
-MAIL_HOST=smtp.gmail.com
-MAIL_PORT=587
-MAIL_PROPERTIES_MAIL_SMTP_AUTH=true
-MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE=true
-GMAIL_USERNAME=<your-gmail-address>
-GMAIL_APP_PASSWORD=<your-16-char-gmail-app-password>
-```
-
-> **Gmail SMTP Setup Tip:** Enable 2-Step Verification on your Google Account, generate a 16-character **App Password**, and set `GMAIL_USERNAME` + `GMAIL_APP_PASSWORD` alongside `MAIL_HOST=smtp.gmail.com` and `MAIL_PORT=587`.
-
----
-
 ## Quick Start with Docker Compose
 
 ```bash
@@ -150,17 +106,3 @@ Build production bundle:
 ```bash
 npm --prefix frontend run build
 ```
-
----
-
-## Pre-Seeded Demo Accounts (Post `V5`/`V6` Migration)
-
-Migrations `V2` + `V5` + `V6` seed two INR demo tenants with simplified `ADMIN` and `EMPLOYEE` accounts (1-Click Demo Login buttons and Organization Slug login fields are disabled):
-
-| Role (After V5) | Email | Password | Tenant Organization |
-|---|---|---|---|
-| **ADMIN** | `admin@apexlogistics.com` | `Password123!` | Apex Global Logistics & Retail (`INR`) |
-| **EMPLOYEE** | `staff@apexlogistics.com` | `Password123!` | Apex Global Logistics & Retail (`INR`) |
-| **ADMIN** | `admin@nexusindustrial.com` | `Password123!` | Nexus Industrial Supplies (`INR`) |
-
-*(Legacy seeded accounts `manager@apexlogistics.com` and `inventory@apexlogistics.com` remain accessible as `EMPLOYEE` after `V5` migration to prevent privilege over-granting.)*
