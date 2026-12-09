@@ -140,7 +140,13 @@ public class EmailService {
             String subject,
             String htmlBody,
             EmailDeliveryLog.EmailDeliveryLogBuilder logBuilder) {
-        String senderEmail = StringUtils.hasText(brevoSenderEmail) ? brevoSenderEmail.trim() : mailUsername;
+        String apiKey = sanitizeSecret(brevoApiKey);
+        if (apiKey.startsWith("xsmtpsib-")) {
+            String err = "BREVO_API_KEY starts with 'xsmtpsib-' (SMTP key). Brevo HTTPS API requires a v3 API key starting with 'xkeysib-' from Brevo -> SMTP & API -> API Keys.";
+            emailLogRepository.save(logBuilder.status("FAILED").errorDetails(err).build());
+            throw new BadRequestException(err);
+        }
+        String senderEmail = StringUtils.hasText(brevoSenderEmail) ? sanitizeSecret(brevoSenderEmail) : sanitizeSecret(mailUsername);
         if (!StringUtils.hasText(senderEmail)) {
             String err = "BREVO_SENDER_EMAIL (or GMAIL_USERNAME) is required with BREVO_API_KEY.";
             emailLogRepository.save(logBuilder.status("FAILED").errorDetails(err).build());
@@ -163,7 +169,7 @@ public class EmailService {
                     .timeout(Duration.ofSeconds(15))
                     .header("accept", "application/json")
                     .header("content-type", "application/json")
-                    .header("api-key", brevoApiKey.trim())
+                    .header("api-key", apiKey)
                     .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
                     .build();
 
@@ -191,7 +197,7 @@ public class EmailService {
             String subject,
             String htmlBody,
             EmailDeliveryLog.EmailDeliveryLogBuilder logBuilder) {
-        String fromAddr = StringUtils.hasText(resendFromEmail) ? resendFromEmail.trim() : "onboarding@resend.dev";
+        String fromAddr = StringUtils.hasText(resendFromEmail) ? sanitizeSecret(resendFromEmail) : "onboarding@resend.dev";
         String senderName = StringUtils.hasText(company.getName()) ? company.getName() : "InventoryOps";
         try {
             JSONObject payload = new JSONObject();
@@ -205,7 +211,7 @@ public class EmailService {
                     .uri(URI.create("https://api.resend.com/emails"))
                     .timeout(Duration.ofSeconds(15))
                     .header("content-type", "application/json")
-                    .header("authorization", "Bearer " + resendApiKey.trim())
+                    .header("authorization", "Bearer " + sanitizeSecret(resendApiKey))
                     .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
                     .build();
 
@@ -349,6 +355,19 @@ public class EmailService {
             formattedInt = grouped + "," + lastThree;
         }
         return (negative ? "-" : "") + formattedInt + decPart;
+    }
+
+    private String sanitizeSecret(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() >= 2
+                && ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
+                || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 
     private String escapeHtml(String input) {
