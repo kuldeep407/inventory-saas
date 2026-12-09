@@ -8,16 +8,24 @@ import com.inventory.saas.user.User;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 
 @Slf4j
@@ -34,7 +42,19 @@ public class EmailService {
     @Value("${spring.mail.password:}")
     private String mailPassword;
 
-    @Transactional
+    @Value("${app.email.brevo-api-key:}")
+    private String brevoApiKey;
+
+    @Value("${app.email.brevo-sender-email:}")
+    private String brevoSenderEmail;
+
+    @Value("${app.email.resend-api-key:}")
+    private String resendApiKey;
+
+    @Value("${app.email.resend-from-email:onboarding@resend.dev}")
+    private String resendFromEmail;
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = BadRequestException.class)
     public EmailDeliveryLog sendPaymentLinkEmail(
             Order order,
             RazorpayPaymentLink paymentLink,
@@ -70,11 +90,17 @@ public class EmailService {
                 .sentBy(sender)
                 .attemptedAt(Instant.now());
 
+        // Prefer HTTPS email APIs when configured (works on Railway Free/Hobby where outbound SMTP 587 is blocked)
+        if (StringUtils.hasText(brevoApiKey)) {
+            return sendViaBrevoHttpsApi(order, company, recipientEmail.trim(), customerName, subject, htmlBody, logBuilder);
+        }
+        if (StringUtils.hasText(resendApiKey)) {
+            return sendViaResendHttpsApi(order, company, recipientEmail.trim(), subject, htmlBody, logBuilder);
+        }
+
         if (!StringUtils.hasText(mailUsername) || !StringUtils.hasText(mailPassword)) {
             String errMsg = "Gmail SMTP credentials (GMAIL_USERNAME / GMAIL_APP_PASSWORD) are not configured.";
-            EmailDeliveryLog failedLog = emailLogRepository.save(
-                    logBuilder.status("FAILED").errorDetails(errMsg).build()
-            );
+            emailLogRepository.save(logBuilder.status("FAILED").errorDetails(errMsg).build());
             log.warn("Email delivery failed for order {}: SMTP credentials not configured", order.getOrderNumber());
             throw new BadRequestException(errMsg);
         }
@@ -95,13 +121,108 @@ public class EmailService {
             log.info("Sent payment link email for order {} to {}", order.getOrderNumber(), recipientEmail);
             return sentLog;
         } catch (Exception ex) {
-            String sanitizedError = ex.getMessage() != null ? ex.getMessage() : "SMTP delivery error";
-            emailLogRepository.save(
-                    logBuilder.status("FAILED").errorDetails(sanitizedError).build()
-            );
+            String rawError = ex.getMessage() != null ? ex.getMessage() : "SMTP delivery error";
+            String userFriendlyError = rawError.contains("timed out") || rawError.contains("Couldn't connect")
+                    ? "Gmail SMTP (port 587) timed out — cloud hosts such as Railway Hobby/Free block outbound SMTP ports. Copy the generated link directly or set BREVO_API_KEY / RESEND_API_KEY."
+                    : rawError;
+            emailLogRepository.save(logBuilder.status("FAILED").errorDetails(rawError).build());
             log.error("Failed to send payment link email for order {} to {}: {}",
-                    order.getOrderNumber(), recipientEmail, sanitizedError);
-            throw new BadRequestException("Failed to send payment email via Gmail SMTP: " + sanitizedError);
+                    order.getOrderNumber(), recipientEmail, rawError);
+            throw new BadRequestException("Failed to send payment email via Gmail SMTP: " + userFriendlyError);
+        }
+    }
+
+    private EmailDeliveryLog sendViaBrevoHttpsApi(
+            Order order,
+            Company company,
+            String recipientEmail,
+            String customerName,
+            String subject,
+            String htmlBody,
+            EmailDeliveryLog.EmailDeliveryLogBuilder logBuilder) {
+        String senderEmail = StringUtils.hasText(brevoSenderEmail) ? brevoSenderEmail.trim() : mailUsername;
+        if (!StringUtils.hasText(senderEmail)) {
+            String err = "BREVO_SENDER_EMAIL (or GMAIL_USERNAME) is required with BREVO_API_KEY.";
+            emailLogRepository.save(logBuilder.status("FAILED").errorDetails(err).build());
+            throw new BadRequestException(err);
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("sender", new JSONObject()
+                    .put("name", StringUtils.hasText(company.getName()) ? company.getName() : "InventoryOps")
+                    .put("email", senderEmail));
+            payload.put("to", new JSONArray().put(new JSONObject()
+                    .put("email", recipientEmail)
+                    .put("name", customerName)));
+            payload.put("subject", subject);
+            payload.put("htmlContent", htmlBody);
+
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.brevo.com/v3/smtp/email"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .header("api-key", brevoApiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new BadRequestException("Brevo API returned HTTP " + resp.statusCode() + ": " + resp.body());
+            }
+
+            EmailDeliveryLog sentLog = emailLogRepository.save(
+                    logBuilder.status("SENT").errorDetails(null).build()
+            );
+            log.info("Sent payment link email via Brevo HTTPS API for order {} to {}", order.getOrderNumber(), recipientEmail);
+            return sentLog;
+        } catch (Exception ex) {
+            String err = ex.getMessage() != null ? ex.getMessage() : "Brevo HTTPS delivery error";
+            emailLogRepository.save(logBuilder.status("FAILED").errorDetails(err).build());
+            throw new BadRequestException("Failed to send payment email via Brevo API: " + err);
+        }
+    }
+
+    private EmailDeliveryLog sendViaResendHttpsApi(
+            Order order,
+            Company company,
+            String recipientEmail,
+            String subject,
+            String htmlBody,
+            EmailDeliveryLog.EmailDeliveryLogBuilder logBuilder) {
+        String fromAddr = StringUtils.hasText(resendFromEmail) ? resendFromEmail.trim() : "onboarding@resend.dev";
+        String senderName = StringUtils.hasText(company.getName()) ? company.getName() : "InventoryOps";
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("from", senderName + " <" + fromAddr + ">");
+            payload.put("to", new JSONArray().put(recipientEmail));
+            payload.put("subject", subject);
+            payload.put("html", htmlBody);
+
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.resend.com/emails"))
+                    .timeout(Duration.ofSeconds(15))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer " + resendApiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                throw new BadRequestException("Resend API returned HTTP " + resp.statusCode() + ": " + resp.body());
+            }
+
+            EmailDeliveryLog sentLog = emailLogRepository.save(
+                    logBuilder.status("SENT").errorDetails(null).build()
+            );
+            log.info("Sent payment link email via Resend HTTPS API for order {} to {}", order.getOrderNumber(), recipientEmail);
+            return sentLog;
+        } catch (Exception ex) {
+            String err = ex.getMessage() != null ? ex.getMessage() : "Resend HTTPS delivery error";
+            emailLogRepository.save(logBuilder.status("FAILED").errorDetails(err).build());
+            throw new BadRequestException("Failed to send payment email via Resend API: " + err);
         }
     }
 

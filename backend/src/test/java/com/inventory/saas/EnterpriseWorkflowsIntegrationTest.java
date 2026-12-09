@@ -464,6 +464,18 @@ class EnterpriseWorkflowsIntegrationTest {
                 .andExpect(jsonPath("$.data.paymentLink.shortUrl").value("https://rzp.io/i/inr999"));
         verify(mailSender, times(1)).send(any(MimeMessage.class));
 
+        // Even if SMTP throws a timeout/connection error, the generated Payment Link MUST still persist & return
+        doThrow(new org.springframework.mail.MailSendException("Couldn't connect to host, port: smtp.gmail.com, 587; Connect timed out"))
+                .when(mailSender).send(any(MimeMessage.class));
+        mockMvc.perform(post("/api/orders/" + orderId + "/payment-link")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sendEmail\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.emailSent").value(false))
+                .andExpect(jsonPath("$.data.emailMessage").value(org.hamcrest.Matchers.containsString("Payment link generated")))
+                .andExpect(jsonPath("$.data.paymentLink.shortUrl").value("https://rzp.io/i/inr999"));
+
         // 1. Direct API Verification with currency mismatch (USD instead of INR) must FAIL cleanly
         when(razorpayGateway.fetchPaymentLinkStatus("plink_inr_999"))
                 .thenReturn(new RazorpayGateway.FetchLinkStatusResult(

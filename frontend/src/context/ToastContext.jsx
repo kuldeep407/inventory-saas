@@ -24,6 +24,7 @@ export const ToastProvider = ({ children }) => {
   const toast = {
     success: (msg, duration) => addToast(msg, 'success', duration),
     error: (msg, duration) => addToast(msg, 'error', duration),
+    warning: (msg, duration) => addToast(msg, 'warning', duration),
     info: (msg, duration) => addToast(msg, 'info', duration),
   };
 
@@ -40,12 +41,14 @@ export const ToastProvider = ({ children }) => {
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/95 dark:border-emerald-800 dark:text-emerald-100'
               : t.type === 'error'
               ? 'bg-rose-50 border-rose-200 text-rose-900 dark:bg-rose-950/95 dark:border-rose-800 dark:text-rose-100'
+              : t.type === 'warning'
+              ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/95 dark:border-amber-800 dark:text-amber-100'
               : 'bg-white border-slate-200 text-slate-900 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100';
 
           const Icon =
             t.type === 'success'
               ? FiCheckCircle
-              : t.type === 'error'
+              : t.type === 'error' || t.type === 'warning'
               ? FiAlertCircle
               : FiInfo;
 
@@ -54,6 +57,8 @@ export const ToastProvider = ({ children }) => {
               ? 'text-emerald-600 dark:text-emerald-400'
               : t.type === 'error'
               ? 'text-rose-600 dark:text-rose-400'
+              : t.type === 'warning'
+              ? 'text-amber-600 dark:text-amber-400'
               : 'text-brand-600 dark:text-brand-400';
 
           return (

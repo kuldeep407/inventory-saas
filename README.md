@@ -74,8 +74,7 @@ This repository supports **both** single-service root deployment (recommended fo
 4. Link PostgreSQL variables (`DATABASE_URL` / `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` are automatically converted to JDBC at startup by `DatabaseEnvironmentPostProcessor`) and set your environment variables:
    - `APP_JWT_SECRET` (64+ hex characters)
    - `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` (Test Mode INR keys)
-   - `GMAIL_USERNAME` / `GMAIL_APP_PASSWORD` (Google App Password)
-   - `MAIL_HOST=smtp.gmail.com`, `MAIL_PORT=587`
+   - `GMAIL_USERNAME` / `GMAIL_APP_PASSWORD` + `MAIL_HOST=smtp.gmail.com`, `MAIL_PORT=587` *(Note: Railway Free/Hobby plans block outbound SMTP ports `25/465/587`. Payment link generation still succeeds and displays **Copy Link**; for automated emails on Railway Free/Hobby without upgrading to Pro, optionally set `BREVO_API_KEY` + `BREVO_SENDER_EMAIL` or `RESEND_API_KEY` to send over HTTPS port `443`.)*
 
 ### Option B: Separate Multi-Service Monorepo Deploy
 1. **Backend Service**: Set **Root Directory** to `backend` (`backend/railway.json` + `backend/Dockerfile`), link PostgreSQL, and configure the env vars above.

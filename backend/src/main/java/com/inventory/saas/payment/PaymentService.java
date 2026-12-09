@@ -183,9 +183,16 @@ public class PaymentService {
             if (order.getCustomer() == null || !StringUtils.hasText(order.getCustomer().getEmail())) {
                 emailMessage = "Payment link generated, but customer email is not configured.";
             } else {
-                emailService.sendPaymentLinkEmail(order, activeLink, netPaid, remaining, user);
-                emailSent = true;
-                emailMessage = "Payment link generated and emailed to " + order.getCustomer().getEmail();
+                try {
+                    emailService.sendPaymentLinkEmail(order, activeLink, netPaid, remaining, user);
+                    emailSent = true;
+                    emailMessage = "Payment link generated and emailed to " + order.getCustomer().getEmail();
+                } catch (BadRequestException ex) {
+                    emailSent = false;
+                    emailMessage = "Payment link generated, but email could not be sent: " + ex.getMessage();
+                    log.warn("Payment link {} saved for order {}, but email delivery failed: {}",
+                            activeLink.getRazorpayLinkId(), order.getOrderNumber(), ex.getMessage());
+                }
             }
         }
 

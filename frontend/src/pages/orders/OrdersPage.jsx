@@ -289,6 +289,8 @@ export const OrdersPage = () => {
       }
       if (sendEmail && data?.emailSent) {
         toast.success(data.emailMessage || 'Payment link generated and emailed to customer.');
+      } else if (sendEmail && !data?.emailSent && data?.paymentLink?.shortUrl) {
+        toast.warning(data.emailMessage || 'Payment link generated, but email failed. Use Copy Link.', 8000);
       } else {
         toast.success(data?.emailMessage || 'Razorpay payment link generated.');
       }
