@@ -11,16 +11,23 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Automatically converts Railway / PaaS DATABASE_URL (postgres:// or postgresql://)
- * or individual PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD variables into Spring Boot
- * JDBC datasource properties when SPRING_DATASOURCE_URL is not explicitly supplied.
+ * Automatically converts Railway / PaaS PostgreSQL variables (DATABASE_URL, DATABASE_PRIVATE_URL,
+ * POSTGRES_URL, or PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD) into Spring Boot JDBC properties
+ * when SPRING_DATASOURCE_URL is not explicitly set.
  */
 public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
     private static final String PROPERTY_SOURCE_NAME = "railwayDatabasePropertySource";
+    private static final List<String> URL_KEYS = List.of(
+            "DATABASE_URL",
+            "DATABASE_PRIVATE_URL",
+            "POSTGRES_URL",
+            "POSTGRESQL_URL"
+    );
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
@@ -28,29 +35,44 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
             return;
         }
 
-        String explicitJdbcUrl = environment.getProperty("SPRING_DATASOURCE_URL");
+        String explicitJdbcUrl = getProp(environment, "SPRING_DATASOURCE_URL");
         if (StringUtils.hasText(explicitJdbcUrl)) {
             return;
         }
 
         Map<String, Object> props = new HashMap<>();
-        String databaseUrl = environment.getProperty("DATABASE_URL");
 
-        if (StringUtils.hasText(databaseUrl)) {
-            String trimmed = databaseUrl.trim();
-            if (trimmed.startsWith("jdbc:")) {
-                props.put("spring.datasource.url", trimmed);
-            } else if (trimmed.startsWith("postgres://") || trimmed.startsWith("postgresql://")) {
-                parsePostgresUri(trimmed, props);
+        String rawDbUrl = null;
+        String matchedKey = null;
+        for (String key : URL_KEYS) {
+            String val = getProp(environment, key);
+            if (StringUtils.hasText(val)) {
+                rawDbUrl = val.trim();
+                matchedKey = key;
+                break;
             }
-        } else if (StringUtils.hasText(environment.getProperty("PGHOST"))) {
-            String host = environment.getProperty("PGHOST").trim();
-            String port = environment.getProperty("PGPORT", "5432").trim();
-            String dbName = environment.getProperty("PGDATABASE", "railway").trim();
+        }
+
+        if (StringUtils.hasText(rawDbUrl)) {
+            if (rawDbUrl.startsWith("jdbc:")) {
+                props.put("spring.datasource.url", rawDbUrl);
+            } else if (rawDbUrl.startsWith("postgres://") || rawDbUrl.startsWith("postgresql://")) {
+                parsePostgresUri(rawDbUrl, props);
+            }
+        } else if (StringUtils.hasText(getProp(environment, "PGHOST"))) {
+            matchedKey = "PGHOST";
+            String host = getProp(environment, "PGHOST").trim();
+            String port = StringUtils.hasText(getProp(environment, "PGPORT"))
+                    ? getProp(environment, "PGPORT").trim()
+                    : "5432";
+            String dbName = StringUtils.hasText(getProp(environment, "PGDATABASE"))
+                    ? getProp(environment, "PGDATABASE").trim()
+                    : "railway";
+
             props.put("spring.datasource.url", "jdbc:postgresql://" + host + ":" + port + "/" + dbName);
 
-            String pgUser = environment.getProperty("PGUSER");
-            String pgPassword = environment.getProperty("PGPASSWORD");
+            String pgUser = firstNonBlank(getProp(environment, "PGUSER"), getProp(environment, "POSTGRES_USER"));
+            String pgPassword = firstNonNull(getProp(environment, "PGPASSWORD"), getProp(environment, "POSTGRES_PASSWORD"));
             if (StringUtils.hasText(pgUser)) {
                 props.put("spring.datasource.username", pgUser);
             }
@@ -61,6 +83,10 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
 
         if (!props.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource(PROPERTY_SOURCE_NAME, props));
+            System.out.println("[DatabaseEnvironmentPostProcessor] Configured PostgreSQL datasource from " + matchedKey
+                    + " -> " + props.get("spring.datasource.url"));
+        } else {
+            System.out.println("[DatabaseEnvironmentPostProcessor] WARNING: Neither SPRING_DATASOURCE_URL, DATABASE_URL, nor PGHOST is set. Falling back to default localhost:5432.");
         }
     }
 
@@ -73,6 +99,9 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
             }
             int port = uri.getPort() > 0 ? uri.getPort() : 5432;
             String path = uri.getPath() != null ? uri.getPath().replaceFirst("^/", "") : "railway";
+            if (!StringUtils.hasText(path)) {
+                path = "railway";
+            }
             String query = StringUtils.hasText(uri.getQuery()) ? "?" + uri.getQuery() : "";
 
             props.put("spring.datasource.url", "jdbc:postgresql://" + host + ":" + port + "/" + path + query);
@@ -86,7 +115,23 @@ public class DatabaseEnvironmentPostProcessor implements EnvironmentPostProcesso
                 }
             }
         } catch (IllegalArgumentException ignored) {
-            // Fall back to default application.yml datasource properties
+            // Fall back safely if URI cannot be parsed
         }
+    }
+
+    private String getProp(ConfigurableEnvironment env, String key) {
+        String val = env.getProperty(key);
+        if (!StringUtils.hasText(val)) {
+            val = System.getenv(key);
+        }
+        return val;
+    }
+
+    private String firstNonBlank(String a, String b) {
+        return StringUtils.hasText(a) ? a.trim() : (StringUtils.hasText(b) ? b.trim() : null);
+    }
+
+    private String firstNonNull(String a, String b) {
+        return a != null ? a : b;
     }
 }
